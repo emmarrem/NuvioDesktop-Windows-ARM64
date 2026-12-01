@@ -174,6 +174,8 @@ try {
         "-Pnuvio.windows.engine.dll=$engineBuild/nuvio_engine.dll",
         "-Pnuvio.windows.quickjs.dll=$work/native-arm64/libquickjs.dll",
         '-Pcompose.desktop.packaging.checkJdkVendor=false', '-Pkotlin.compiler.execution.strategy=in-process',
+        # Gradle only needs to configure desktop task dependencies on the Windows runner.
+        '--configure-on-demand',
         '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8', '--max-workers=4', '--no-configuration-cache', '--no-daemon'
     ) + $testTasks
     Invoke-Logged "$repo/gradlew.bat" $gradleArguments "$work/gradle-build.log"

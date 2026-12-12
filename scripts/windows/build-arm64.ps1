@@ -166,7 +166,9 @@ Invoke-Checked $cmake @(
     "-DOPENSSL_ROOT_DIR=$openssl", '-DOPENSSL_USE_STATIC_LIBS=TRUE',
     "-DFETCHCONTENT_SOURCE_DIR_NUVIO_LIBTORRENT=$($torrentSource.Replace('\','/'))"
 )
-Invoke-Logged $cmake @('--build', $engineBuild, '--parallel', '4') "$work/native-engine-build.log"
+# Build the shipped DLL and the C API test executed below. The upstream
+# standalone C++ test binary links a separate copy of the torrent backend.
+Invoke-Logged $cmake @('--build', $engineBuild, '--target', 'nuvio_engine', 'nuvio_engine_c_api_smoke', '--parallel', '4') "$work/native-engine-build.log"
 $env:PATH = "$engineBuild;$llvm/aarch64-w64-mingw32/bin;$env:PATH"
 Invoke-Checked "$engineBuild/tests/nuvio_engine_c_api_smoke.exe" @()
 

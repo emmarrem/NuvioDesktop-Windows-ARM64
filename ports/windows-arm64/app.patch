@@ -1,22 +1,18 @@
 diff --git a/composeApp/build.gradle.kts b/composeApp/build.gradle.kts
-index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf63902c4569a 100644
+index eb6d13c487bbb72730aa4942b729e83fdab36ae3..75d7f5a1ddd9c619b01370e8ee47a04871ebb06b 100644
 --- a/composeApp/build.gradle.kts
 +++ b/composeApp/build.gradle.kts
-@@ -25,6 +25,13 @@ import java.io.File
+@@ -25,6 +25,9 @@ import java.io.File
  import java.util.Properties
  import javax.inject.Inject
  
-+import org.gradle.api.file.DuplicatesStrategy
 +import java.io.RandomAccessFile
 +import java.lang.Short as JavaShort
-+import java.util.jar.JarOutputStream
-+import java.util.jar.Manifest
-+import java.security.MessageDigest as Arm64JarDigest
 +
  abstract class GenerateRuntimeConfigsTask : DefaultTask() {
      @get:OutputDirectory
      abstract val outputDir: DirectoryProperty
-@@ -720,16 +727,26 @@ val buildLinuxPlayerBridge = tasks.register<Exec>("buildLinuxPlayerBridge") {
+@@ -720,16 +723,26 @@ val buildLinuxPlayerBridge = tasks.register<Exec>("buildLinuxPlayerBridge") {
  
  val windowsPlayerBridgeArch = when (System.getProperty("os.arch").lowercase()) {
      "aarch64", "arm64" -> "arm64"
@@ -51,7 +47,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
  if (isWindowsHost) {
      windowsPlayerBridgeOutput.get().asFile.parentFile.mkdirs()
  }
-@@ -742,7 +759,9 @@ val windowsWebView2IncludeDir = File(windowsWebView2Root, "build/native/include"
+@@ -742,7 +755,9 @@ val windowsWebView2IncludeDir = File(windowsWebView2Root, "build/native/include"
  val windowsWebView2NativeDir = File(windowsWebView2Root, "build/native/$windowsPlayerBridgeArch")
  val windowsWebView2LoaderLib = File(windowsWebView2NativeDir, "WebView2Loader.dll.lib")
  val windowsWebView2LoaderDll = File(windowsWebView2NativeDir, "WebView2Loader.dll")
@@ -62,7 +58,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
  val windowsLibmpvRuntimeDirOverride = providers.gradleProperty("nuvio.windows.libmpv.runtimeDir").orNull
      ?.takeIf { it.isNotBlank() }
      ?.let(::File)
-@@ -753,10 +772,10 @@ val windowsLibmpvDllOverride = providers.gradleProperty("nuvio.windows.libmpv.dl
+@@ -753,10 +768,10 @@ val windowsLibmpvDllOverride = providers.gradleProperty("nuvio.windows.libmpv.dl
      ?.let(::File)
  val windowsLibmpvDll = windowsLibmpvDllOverride
      ?: windowsLibmpvRuntimeDir?.resolve("libmpv-2.dll")
@@ -75,7 +71,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
  val windowsCppRuntimeDllNames = listOf(
      "vcruntime140.dll",
      "vcruntime140_1.dll",
-@@ -767,7 +786,7 @@ val windowsCppRuntimeDllNames = listOf(
+@@ -767,7 +782,7 @@ val windowsCppRuntimeDllNames = listOf(
      "msvcp140_codecvt_ids.dll",
      "concrt140.dll",
  )
@@ -84,7 +80,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
      windowsCppRuntimeDllNames
          .map { File("C:/Windows/System32", it) }
          .filter(File::exists)
-@@ -792,7 +811,18 @@ val missingWindowsPlayerBridgeMessage = """
+@@ -792,7 +807,18 @@ val missingWindowsPlayerBridgeMessage = """
      Install the Microsoft.Web.WebView2 NuGet package or pass -Pnuvio.webview2.dir=C:/path/to/microsoft.web.webview2/version.
      libmpv is loaded at runtime; pass -Pnuvio.windows.libmpv.runtimeDir=C:/path/to/mpv-dlls to bundle it.
  """.trimIndent()
@@ -104,7 +100,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
      listOf(
          "cmd",
          "/c",
-@@ -880,6 +910,9 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge")
+@@ -880,6 +906,9 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge")
      notCompatibleWithConfigurationCache("Builds a host-local player bridge against WebView2 and libmpv for Windows.")
      enabled = isWindowsHost
      inputs.file(windowsPlayerBridgeSource)
@@ -114,7 +110,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
      if (windowsWebView2IncludeDir.exists()) {
          inputs.dir(windowsWebView2IncludeDir)
      }
-@@ -887,12 +920,77 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge")
+@@ -887,12 +916,50 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge")
          inputs.file(windowsWebView2LoaderLib)
      }
      outputs.file(windowsPlayerBridgeOutput)
@@ -160,42 +156,15 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
 +    }
 +}
 +
-+// Stage a portable distribution independently of Compose's installer task.
-+// A small manifest JAR supplies the exact resolved application classpath.
-+tasks.register<Sync>("stageWindowsArm64Portable") {
-+    group = "distribution"
-+    description = "Stages the native Windows ARM64 app and its resolved JVM dependencies."
-+    notCompatibleWithConfigurationCache("Writes the portable launch manifest after staging dependencies.")
-+    dependsOn("desktopJar", "createRuntimeImage", validateWindowsNativeLibraries)
-+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-+    from(configurations.named("desktopRuntimeClasspath")) {
-+        eachFile {
-+            if (file.isFile && file.extension == "jar") {
-+                val hash = Arm64JarDigest.getInstance("SHA-256").digest(file.readBytes())
-+                    .take(12).joinToString("") { "%02x".format(it) }
-+                name = "${file.nameWithoutExtension}-$hash.jar"
-+            }
-+        }
-+    }
-+    from(tasks.named<Jar>("desktopJar").flatMap { it.archiveFile })
-+    into(layout.buildDirectory.dir("windows-arm64/input"))
-+    doLast {
-+        require(isWindowsHost && windowsPlayerBridgeArch == "arm64") { "Use an ARM64 Windows JDK." }
-+        val manifest = Manifest().apply {
-+            mainAttributes.putValue("Manifest-Version", "1.0")
-+            mainAttributes.putValue("Main-Class", "com.nuvio.app.MainKt")
-+            mainAttributes.putValue("Class-Path", destinationDir.listFiles().orEmpty()
-+                .filter { it.extension == "jar" && it.name != "nuvio-launcher.jar" }
-+                .sortedBy(File::getName).joinToString(" ") { it.name })
-+        }
-+        JarOutputStream(destinationDir.resolve("nuvio-launcher.jar").outputStream(), manifest).use { }
-+    }
++providers.gradleProperty("nuvio.windows.packagingScript").orNull?.let { script ->
++    require(isWindowsHost && windowsPlayerBridgeArch == "arm64") { "Use an ARM64 Windows JDK." }
++    apply(from = script)
 +}
 +
  val prepareWindowsPlayerRuntime = tasks.register<Sync>("prepareWindowsPlayerRuntime") {
      enabled = isWindowsHost
      into(windowsPlayerRuntimeOutput)
-@@ -961,16 +1059,22 @@ val prepareMacosPlayerAppResources = tasks.register<Sync>("prepareMacosPlayerApp
+@@ -961,16 +1028,22 @@ val prepareMacosPlayerAppResources = tasks.register<Sync>("prepareMacosPlayerApp
  
  tasks.withType<Jar>().configureEach {
      if (isWindowsHost && name == "desktopJar") {
@@ -220,7 +189,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
      }
      if (isLinuxHost && name == "desktopJar") {
          dependsOn(buildLinuxPlayerBridge)
-@@ -990,6 +1094,16 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach {
+@@ -990,6 +1063,16 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach {
  }
  
  if (isWindowsHost) {
@@ -237,24 +206,6 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..54e5f9829eb0439acf79e85d0e8cf639
      val desktopNativePlayerTasks = setOf(
          "run",
          "runRelease",
-@@ -1692,6 +1806,17 @@ configurations.matching { it.name == "iosMainImplementation" }.configureEach {
-     project.dependencies.add(name, libs.ktor.client.darwin)
- }
- 
-+// KMP assigns its test classpath during target configuration. Add the packaged
-+// native resources afterwards so integration tests exercise the shipped DLLs.
-+afterEvaluate {
-+    if (isWindowsHost) {
-+        tasks.named<Test>("desktopTest") {
-+            dependsOn("desktopJar")
-+            classpath += files(tasks.named<Jar>("desktopJar").flatMap { it.archiveFile })
-+        }
-+    }
-+}
-+
- configurations.all {
-     exclude(group = "androidx.media3", module = "media3-exoplayer")
-     exclude(group = "androidx.media3", module = "media3-exoplayer-hls")
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/RootTabHost.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/RootTabHost.kt
 index 0b1f0b50ac4457770869bd38f043ae3307ea3de0..6993d9ab08d6a99c0bd5084c8a2b29ade2eafbb9 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/RootTabHost.kt

@@ -43,53 +43,29 @@ The portable build assembles the standard `jpackage` application layout using
 the JDK's native ARM64 launcher template after Gradle stages its resolved
 classpath and runtime. It does not require an installer tool such as WiX.
 
-## Build a new official release in your fork
+## Automatic releases and retries
 
-Open **Actions → Build Windows ARM64 → Run workflow** on your fork. Leave
-`release_tag` as `latest`, or enter an exact NuvioMedia release tag such as
-`0.1.30-alpha`. Download the `Nuvio-Windows-arm64-…` artifact when the run finishes,
-extract the artifact and then the portable ZIP, and launch `Nuvio/Nuvio.exe`.
+**Build Windows ARM64** checks the newest published NuvioMedia desktop release for
+the x64 installer and checksums. It fetches that source in a separate checkout,
+applies the ARM64 patch, then checks the Gradle task graph before native compilation.
+Packaging and the desktop test classpath live in `scripts/windows/stage-windows-arm64.gradle.kts`.
 
-The action checks out that official release, applies `ports/windows-arm64/app.patch`
-using Git's three-way merge, builds the missing native dependencies, runs the
-port's tests, and verifies the packaged architecture. It uses the matching official
-Windows MSI's published client constants after checking its official SHA256.
-No initial secret is required. Optionally set the repository Actions secret
-`NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64` to base64-encoded custom `local.properties`.
-No signing or Sentry upload credentials are required.
+A successful build publishes a regular ARM64 release with the tested MSI, portable ZIP,
+both SHA256 files, and `build-info.json` identifying the desktop, port and engine revisions.
+The previous release stays available during the build.
 
-The action uploads a portable ZIP, its SHA256 and `build-info.json` with the exact
-upstream and port revisions. Manual runs do not publish a release or enable an
-x64 auto-update. Published-release runs also attach these files to that release.
-Actions artifacts are retained for 30 days; save the ZIP locally.
+If a build fails, open the failed Actions run for diagnostics. Scheduled checks skip
+the same upstream release, tag revision and fork commit while the failure artifact
+is retained (up to 90 days). A new upstream release or a port fix gets a fresh attempt.
+For a manual retry, select **Actions → Build Windows ARM64 → Run workflow** and leave
+`release_tag` at `latest`. An explicit upstream tag targets that version. Published
+releases are skipped. To publish a separate revision, create a fresh release tag
+like `0.1.42-alpha-arm64.2` on Dev.
 
-New releases work while the patch and native ABI remain compatible. If upstream
-changes conflicting source, the engine ABI or QuickJS version, the action stops
-with an explicit error. Update the patch/native pins before retrying; changing
-architecture labels alone cannot supply missing native binaries. To refresh the
-patch after editing the port, use `scripts/windows/update-port-patch.ps1`.
-
-## Publish a Windows ARM64 GitHub release
-
-The inherited **Update Sideload Source** workflow maintains upstream's iOS IPA
-catalog. It runs only in `NuvioMedia/NuvioDesktop`; Windows releases in this fork
-do not need an IPA. **Build Desktop Release** is also upstream's multi-platform
-release process. Use **Build Windows ARM64** for this fork.
-
-For a downloadable GitHub release, create a **new** tag such as
-`0.1.30-alpha-arm64.1` targeting the current **Dev** branch, then publish its release.
-The ARM64 workflow removes the `-arm64.1` suffix, builds official `0.1.30-alpha`,
-and attaches its portable ZIP, checksum and `build-info.json` to your release.
-Wait for the workflow to finish before downloading the assets.
-
-Use a fresh tag pointing at the updated branch: an older tag can still execute
-older workflows. Do not move an existing published tag. If you only want a ZIP,
-run **Build Windows ARM64** manually with `latest` or an official tag and download
-its Actions artifact. Manual builds do not create or publish a release.
-
-Uploads never overwrite a different existing asset. For a rebuilt release, use
-a new suffix such as `-arm64.2`. Publishing a release does not create an MSI;
-this port currently distributes an unsigned portable ZIP.
+The workflow checks the official MSI checksum before reading public client settings.
+For a custom client, set the repository Actions secret `NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64`
+to the base64-encoded configuration. After editing the port, refresh its patch with
+`scripts/windows/update-port-patch.ps1`.
 
 ## Scrolling and idle work
 
@@ -113,7 +89,7 @@ depends on the content, integrations and GPU driver and has not been measured.
 | Native compiler | LLVM-MinGW 20261006 UCRT, ARM64 host and target |
 | WebView2 SDK | Microsoft.Web.WebView2 1.0.4078.44 |
 | libmpv | shinchiro 20261016, mpv a2cd83c56d, aarch64 dev package |
-| Nuvio Engine | Matches selected source: 0.1.4 at ddb383ba46bafb9970baf0bc23f51de786f58a4c, or 0.1.5 at 99a18601fa12858cc8c62576dc72b87edbd81b9a |
+| Nuvio Engine | Legacy commits in `ports/windows-arm64/base.json`. Newer versions require a matching official JVM JAR SHA256 and use the resolved release tag commit. |
 | libtorrent | 2.0.12, 740a0b9aeabe00e762cc0efe4a0f27593db2550b, with engine's upstream patches |
 | OpenSSL | MSYS2 clangarm64 3.6.5-1, static libraries |
 | QuickJS Kotlin JNI | 1.0.15, a081755bcdb18ee6afa7ffee25b8fa976f06d31f |

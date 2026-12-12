@@ -1,5 +1,9 @@
 {
   "baseCommit": "fca444b96ea03251fb21dc46ac5de035d3358806",
-  "engineVersion": "0.1.6",
-  "quickjsVersion": "1.0.15"
+  "quickjsVersion": "1.0.15",
+  "engineCommits": {
+    "0.1.4": "ddb383ba46bafb9970baf0bc23f51de786f58a4c",
+    "0.1.5": "99a18601fa12858cc8c62576dc72b87edbd81b9a",
+    "0.1.6": "167f8541d2e07212a9cf7034b9ca4a0c3b6be4d3"
+  }
 }

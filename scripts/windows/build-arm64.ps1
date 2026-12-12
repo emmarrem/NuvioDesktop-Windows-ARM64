@@ -17,14 +17,10 @@ New-Item -ItemType Directory -Force $work, "$work/toolchains", "$work/native-arm
 if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
     throw 'Run this script on Windows ARM64. It bundles a native ARM64 JVM; it is not an x64 cross-build.'
 }
-$gradleSource = Get-Content "$repo/composeApp/build.gradle.kts" -Raw
-$versionCatalog = Get-Content "$repo/gradle/libs.versions.toml" -Raw
-$engineMatch = [regex]::Match($gradleSource, 'nuvio-engine-jvm-(0\.1\.[456])\.jar')
-if (-not $engineMatch.Success -or $versionCatalog -notmatch 'quickjsKt\s*=\s*"1\.0\.15"') {
-    throw 'Upstream changed its native engine or QuickJS ABI. Update the pinned native sources in this port before building this release.'
-}
-$engineVersion = $engineMatch.Groups[1].Value
-$engineCommit = if ($engineVersion -eq '0.1.4') { 'ddb383ba46bafb9970baf0bc23f51de786f58a4c' } elseif ($engineVersion -eq '0.1.5') { '99a18601fa12858cc8c62576dc72b87edbd81b9a' } else { '167f8541d2e07212a9cf7034b9ca4a0c3b6be4d3' }
+$engine = & "$PSScriptRoot/resolve-arm64-engine.ps1" -SourceDirectory $repo
+$engineVersion = $engine.version
+$engineCommit = $engine.commit
+$engine | ConvertTo-Json | Set-Content "$work/engine.json" -Encoding utf8NoBOM
 $engineSuffix = if ($engineVersion -eq '0.1.5') { '' } else { "-$engineVersion" }
 $engineSource = "$work/nuvio-engine$engineSuffix"
 $engineBuild = "$work/engine-build$engineSuffix"
@@ -66,7 +62,15 @@ function Get-Source([string]$Path, [string]$Url, [string]$Commit) {
         Invoke-Checked git @('-C', $Path, 'init')
         Invoke-Checked git @('-C', $Path, 'config', 'core.autocrlf', 'false')
         Invoke-Checked git @('-C', $Path, 'remote', 'add', 'origin', $Url)
-        Invoke-Checked git @('-C', $Path, 'fetch', '--depth', '1', 'origin', $Commit)
+    }
+    & git -C $Path rev-parse --verify --quiet HEAD | Out-Null
+    if ($LASTEXITCODE) {
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & git -C $Path fetch --depth 1 origin $Commit
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { throw "Unable to fetch $Commit from $Url after three attempts." }
+            Start-Sleep -Seconds (5 * $attempt)
+        }
         Invoke-Checked git @('-C', $Path, 'checkout', '--detach', 'FETCH_HEAD')
     }
     $head = & git -C $Path rev-parse HEAD
@@ -118,6 +122,34 @@ $env:PATH = "$llvm/bin;$ninja;$([IO.Path]::GetDirectoryName($cmake));$env:PATH"
 $clang = "$llvm/bin/aarch64-w64-mingw32-clang.exe"
 $clangxx = "$llvm/bin/aarch64-w64-mingw32-clang++.exe"
 
+if ($LocalProperties) {
+    Copy-Item -LiteralPath $LocalProperties -Destination "$repo/local.properties" -Force
+} elseif ($OfficialInstaller) {
+    & "$PSScriptRoot/export-public-client-config.ps1" -SevenZip $seven -JavaHome $jdk -Installer $OfficialInstaller -Destination "$repo/local.properties" -WorkDirectory "$work/client-config"
+} elseif (-not (Test-Path -LiteralPath "$repo/local.properties")) {
+    throw 'Supply -LocalProperties with your Nuvio backend/API configuration (see docs/windows-arm64.md).'
+}
+Push-Location $repo
+try {
+    $testTasks = if ($RunTests) {
+        @(':composeApp:desktopTest', '--tests', '*WindowsScrollSettingsTest', '--tests', '*WindowActivityTest', '--tests', '*Arm64UpdateAssetTest', '--tests', '*WindowsArm64UpdatesTest', '--tests', '*PluginRuntimeDesktopTest', '--tests', '*WindowsPluginRuntimeTest', '--tests', '*DesktopEngineTest.bundledLibraryLoadsAndCreatesEngine*')
+    } else { @() }
+    $gradleArguments = @(
+        ':composeApp:stageWindowsArm64Portable',
+        "-Pnuvio.windows.packagingScript=$PSScriptRoot/stage-windows-arm64.gradle.kts",
+        "-Pnuvio.windows.clang.path=$clangxx", "-Pnuvio.webview2.dir=$webview",
+        "-Pnuvio.windows.libmpv.runtimeDir=$work/native-arm64/mpv",
+        "-Pnuvio.windows.engine.dll=$engineBuild/nuvio_engine.dll",
+        "-Pnuvio.windows.quickjs.dll=$work/native-arm64/libquickjs.dll",
+        '-Pcompose.desktop.packaging.checkJdkVendor=false', '-Pkotlin.compiler.execution.strategy=in-process',
+        # Gradle only needs to configure desktop task dependencies on the Windows runner.
+        '--configure-on-demand',
+        '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8', '--max-workers=4', '--no-configuration-cache', '--no-daemon'
+    ) + $testTasks
+    Write-Output 'Checking Gradle configuration and desktop task dependencies before native compilation.'
+    Invoke-Logged "$repo/gradlew.bat" ($gradleArguments + '--dry-run') "$work/gradle-preflight.log"
+} finally { Pop-Location }
+
 Get-Source $engineSource 'https://github.com/NuvioMedia/nuvio-engine.git' $engineCommit
 Get-Source $torrentSource 'https://github.com/arvidn/libtorrent.git' '740a0b9aeabe00e762cc0efe4a0f27593db2550b'
 Get-Source "$torrentSource/deps/try_signal" 'https://github.com/arvidn/try_signal.git' '105cce59972f925a33aa6b1c3109e4cd3caf583d'
@@ -155,29 +187,8 @@ Invoke-Checked $clangxx @(
 )
 Invoke-Checked "$work/native-arm64/com-callback-test.exe" @()
 
-if ($LocalProperties) {
-    Copy-Item -LiteralPath $LocalProperties -Destination "$repo/local.properties" -Force
-} elseif ($OfficialInstaller) {
-    & "$PSScriptRoot/export-public-client-config.ps1" -SevenZip $seven -JavaHome $jdk -Installer $OfficialInstaller -Destination "$repo/local.properties" -WorkDirectory "$work/client-config"
-} elseif (-not (Test-Path -LiteralPath "$repo/local.properties")) {
-    throw 'Supply -LocalProperties with your Nuvio backend/API configuration (see docs/windows-arm64.md).'
-}
 Push-Location $repo
 try {
-    $testTasks = if ($RunTests) {
-        @(':composeApp:desktopTest', '--tests', '*WindowsScrollSettingsTest', '--tests', '*WindowActivityTest', '--tests', '*Arm64UpdateAssetTest', '--tests', '*WindowsArm64UpdatesTest', '--tests', '*PluginRuntimeDesktopTest', '--tests', '*WindowsPluginRuntimeTest', '--tests', '*DesktopEngineTest.bundledLibraryLoadsAndCreatesEngine*')
-    } else { @() }
-    $gradleArguments = @(
-        ':composeApp:stageWindowsArm64Portable',
-        "-Pnuvio.windows.clang.path=$clangxx", "-Pnuvio.webview2.dir=$webview",
-        "-Pnuvio.windows.libmpv.runtimeDir=$work/native-arm64/mpv",
-        "-Pnuvio.windows.engine.dll=$engineBuild/nuvio_engine.dll",
-        "-Pnuvio.windows.quickjs.dll=$work/native-arm64/libquickjs.dll",
-        '-Pcompose.desktop.packaging.checkJdkVendor=false', '-Pkotlin.compiler.execution.strategy=in-process',
-        # Gradle only needs to configure desktop task dependencies on the Windows runner.
-        '--configure-on-demand',
-        '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8', '--max-workers=4', '--no-configuration-cache', '--no-daemon'
-    ) + $testTasks
     Invoke-Logged "$repo/gradlew.bat" $gradleArguments "$work/gradle-build.log"
 } finally { Pop-Location }
 $destination = "$repo/composeApp/build/compose/binaries/main-release/app"

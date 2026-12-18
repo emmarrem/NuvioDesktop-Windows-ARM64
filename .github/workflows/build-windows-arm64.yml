@@ -92,6 +92,32 @@ jobs:
                   '/actions/runs/' + previous.workflow_run.id + '). A manual run can retry immediately.').write();
                 return;
               }
+              // Successive tags can contain the exact same unmergeable source.
+              // Compare the path and Git blob only for this fork revision.
+              const prefix = 'arm64-source-conflict-';
+              const recent = await github.rest.actions.listArtifactsForRepo({...context.repo, per_page: 100});
+              const conflicts = new Map(recent.data.artifacts.filter(a =>
+                !a.expired && a.name.startsWith(prefix) && a.workflow_run?.head_sha === context.sha &&
+                a.workflow_run.head_branch === context.ref.replace('refs/heads/', '')
+              ).map(a => [a.name.slice(prefix.length), a.workflow_run.id]));
+              if (conflicts.size && tagRef.object.type === 'commit') {
+                const {createHash} = require('node:crypto');
+                const {data:tree} = await github.rest.git.getTree({
+                  owner: 'NuvioMedia', repo: 'NuvioDesktop', tree_sha: tagRef.object.sha, recursive: '1'
+                });
+                for (const file of tree.tree) {
+                  if (file.type !== 'blob' || !file.path.startsWith('composeApp/')) continue;
+                  const key = createHash('sha256').update(file.path + ':' + file.sha).digest('hex');
+                  if (!conflicts.has(key)) continue;
+                  const url = context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo +
+                    '/actions/runs/' + conflicts.get(key);
+                  core.warning('Release blocked by a previously reported source conflict in ' + file.path);
+                  await core.summary.addRaw('**Release blocked** — ' + release.tag_name +
+                    ' contains the same conflicting file as the [original failure](' + url +
+                    '). A change to that file or the ARM64 port will retry automatically. Run manually to force a retry.').write();
+                  return;
+                }
+              }
             }
             core.setOutput('failure_marker', marker);
             core.setOutput('tag', release.tag_name);
@@ -126,6 +152,7 @@ jobs:
           ref: ${{ steps.release.outputs.tag }}
           path: source
       - name: Apply versioned ARM64 port to selected release
+        id: port
         run: ./scripts/windows/apply-release-port.ps1 -SourceDirectory source
       - name: Configure optional custom client
         env:
@@ -224,6 +251,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Record failed release for scheduled checks
+        id: failed_release
         if: failure() && needs.watch.outputs.failure_marker != ''
         env:
           RELEASE_TAG: ${{ needs.watch.outputs.tag }}
@@ -231,6 +259,18 @@ jobs:
           $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
           "ARM64 build failed for $env:RELEASE_TAG. See $run" | Set-Content "$env:RUNNER_TEMP/arm64-failure.txt"
           "Scheduled checks will skip this release and commit. Use **Run workflow** to retry or push a fix." >> $env:GITHUB_STEP_SUMMARY
+          if ('${{ steps.port.outcome }}' -eq 'failure') {
+            $file = @(git -C source diff --name-only --diff-filter=U -- composeApp)[0]
+            if (-not $file) { $file = '${{ steps.port.outputs.conflict_path }}' }
+            if ($file) {
+              $blob = git -C source ls-tree --format='%(objectname)' HEAD -- $file
+              if ($blob -match '^[0-9a-f]{40}$') {
+                $inputBytes = [Text.Encoding]::UTF8.GetBytes("${file}:$blob")
+                $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputBytes)).ToLowerInvariant()
+                "conflict=$hash" >> $env:GITHUB_OUTPUT
+              }
+            }
+          }
       - name: Prevent duplicate scheduled failures
         if: failure() && needs.watch.outputs.failure_marker != ''
         uses: actions/upload-artifact@v7
@@ -238,5 +278,13 @@ jobs:
           name: ${{ needs.watch.outputs.failure_marker }}
           path: ${{ runner.temp }}/arm64-failure.txt
           if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      - name: Remember unchanged source conflicts across releases
+        if: failure() && steps.failed_release.outputs.conflict != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: arm64-source-conflict-${{ steps.failed_release.outputs.conflict }}
+          path: ${{ runner.temp }}/arm64-failure.txt
           retention-days: 90
           overwrite: true

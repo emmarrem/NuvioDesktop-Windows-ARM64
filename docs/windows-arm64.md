@@ -48,15 +48,21 @@ classpath and runtime. It does not require an installer tool such as WiX.
 **Build Windows ARM64** checks the newest published NuvioMedia desktop release for
 the x64 installer and checksums. It fetches that source in a separate checkout,
 applies the ARM64 patch, then checks the Gradle task graph before native compilation.
+The desktop integration script locates the app entry point and QuickJS dispatcher
+independently of surrounding window code. If either has changed beyond the supported
+forms, edit `scripts/windows/apply-desktop-hooks.ps1` and rerun the workflow.
 Packaging and the desktop test classpath live in `scripts/windows/stage-windows-arm64.gradle.kts`.
 
 A successful build publishes a regular ARM64 release with the tested MSI, portable ZIP,
 both SHA256 files, and `build-info.json` identifying the desktop, port and engine revisions.
 The previous release stays available during the build.
 
-If a build fails, open the failed Actions run for diagnostics. Scheduled checks skip
-the same upstream release, tag revision and fork commit while the failure artifact
-is retained (up to 90 days). A new upstream release or a port fix gets a fresh attempt.
+If a build fails, open the failed Actions run for diagnostics. For up to 90 days, scheduled checks
+recognize repeat failures on the same release, source revision and fork commit.
+A new release is eligible unless it contains a previously conflicting file at
+the same path with identical contents on the same port revision. The run summary
+links to the original conflict. A changed file, a port commit or a manual run
+allows a new attempt. The check uses the most recent 100 artifacts for cross-release matches.
 For a manual retry, select **Actions → Build Windows ARM64 → Run workflow** and leave
 `release_tag` at `latest`. An explicit upstream tag targets that version. Published
 releases are skipped. To publish a separate revision, create a fresh release tag

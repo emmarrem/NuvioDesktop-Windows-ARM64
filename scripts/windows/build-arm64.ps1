@@ -17,6 +17,23 @@ New-Item -ItemType Directory -Force $work, "$work/toolchains", "$work/native-arm
 if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
     throw 'Run this script on Windows ARM64. It bundles a native ARM64 JVM; it is not an x64 cross-build.'
 }
+# Use the release's selected Windows icon, including renamed artwork in newer releases.
+$gradle = Get-Content -LiteralPath "$repo/composeApp/build.gradle.kts" -Raw
+$iconSetting = [regex]::Match($gradle, 'iconFile\s*\.set\(\s*project\.file\(\s*"(?<path>src/desktopMain/resources/[\w./-]+\.ico)"')
+$iconPaths = @(
+    $iconSetting.Groups['path'].Value
+    'src/desktopMain/resources/icons/app-icon-original-transparent.ico'
+    'src/desktopMain/resources/icons/nuvio-app-icon-transparent.ico'
+)
+$launcherIcon = $iconPaths | Where-Object {
+    $_ -and $_ -notmatch '\.\.' -and (Test-Path -LiteralPath "$repo/composeApp/$_" -PathType Leaf)
+} | Select-Object -First 1
+if ($launcherIcon) {
+    Write-Output "Using Windows launcher icon $launcherIcon"
+} else {
+    Write-Warning 'No Windows icon found in this release. Using the bundled launcher icon.'
+}
+
 $engine = & "$PSScriptRoot/resolve-arm64-engine.ps1" -SourceDirectory $repo
 $engineVersion = $engine.version
 $engineCommit = $engine.commit
@@ -223,7 +240,9 @@ try {
     $entry = $module.GetEntry('classes/jdk/jpackage/internal/resources/jpackageapplauncherw.exe')
     [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$app/Nuvio.exe", $true)
 } finally { $module.Dispose() }
-& "$PSScriptRoot/set-launcher-icon.ps1" -Executable "$app/Nuvio.exe" -Icon "$repo/composeApp/src/desktopMain/resources/icons/nuvio-app-icon-transparent.ico"
+if ($launcherIcon) {
+    & "$PSScriptRoot/set-launcher-icon.ps1" -Executable "$app/Nuvio.exe" -Icon "$repo/composeApp/$launcherIcon"
+}
 Copy-Item "$repo/composeApp/build/windows-arm64/input/*" "$app/app" -Recurse -Force
 Copy-Item "$repo/composeApp/build/compose/tmp/main/runtime/*" "$app/runtime" -Recurse -Force
 @(

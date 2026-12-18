@@ -572,23 +572,6 @@ index 0000000000000000000000000000000000000000..f7249e7cea6ec4903f3f046a43323a13
 +    // download services stay mounted and continue running in the background.
 +    CompositionLocalProvider(LocalWindowActive provides (focused && !minimized), content = content)
 +}
-diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
-index deec8b12a2919c872871806ec66f1c5b4596e07f..b03aab941b97c9c9cb7f7c6799e1d69fe7e4ce8e 100644
---- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
-+++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
-@@ -232,7 +232,11 @@ fun main(args: Array<String>) {
-                     ProvideDesktopWindowInsets(
-                         isFullscreen = windowState.placement == WindowPlacement.Fullscreen,
-                     ) {
--                        MiddleClickAutoscroll { App() }
-+                        DesktopScrollSettings {
-+                            DesktopWindowActivity(window, minimized = windowState.isMinimized) {
-+                                MiddleClickAutoscroll { App() }
-+                            }
-+                        }
-                     }
-                 }
-             } else {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/WindowsScrollSettings.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/WindowsScrollSettings.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..e9868b240eeba9a4804755607a8b0dbd8e492bd7
@@ -737,32 +720,6 @@ index 7c78fc633a39f3e421e16be9cea52b4aded299b7..0b118cfec5ada340944bddcff944d2ca
          runtimeDirs.firstOrNull(File::isDirectory)
              ?.listFiles { file -> file.isFile }
              ?.forEach { runtimeFile ->
-diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/PluginRuntime.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/PluginRuntime.desktop.kt
-index c41cb54f05bc33d03fca853d97665d4a2d249211..5d03ea6943fc3d91c08b0c05373a4eaefc4b5366 100644
---- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/PluginRuntime.desktop.kt
-+++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/PluginRuntime.desktop.kt
-@@ -3,7 +3,20 @@ package com.nuvio.app.features.plugins.runtime
- import com.dokar.quickjs.QuickJs
- import kotlinx.coroutines.CoroutineDispatcher
- import kotlinx.coroutines.Dispatchers
-+import kotlinx.coroutines.asCoroutineDispatcher
-+import java.util.concurrent.Executors
- 
--internal val pluginDispatcher: CoroutineDispatcher = Dispatchers.Default
-+internal val pluginDispatcher: CoroutineDispatcher =
-+    if (System.getProperty("os.name", "").startsWith("Windows", ignoreCase = true) &&
-+        System.getProperty("os.arch", "").lowercase() in setOf("aarch64", "arm64")) {
-+        // QuickJS JNI 1.0.15 shares VM/class caches between runtimes without
-+        // synchronizing their lifetime. Serialize native calls on one thread;
-+        // suspending provider requests can still overlap on this dispatcher.
-+        Executors.newSingleThreadExecutor { task ->
-+            Thread(task, "Nuvio-QuickJS").apply { isDaemon = true }
-+        }.asCoroutineDispatcher()
-+    } else {
-+        Dispatchers.Default
-+    }
- 
- internal fun QuickJs.configurePluginRuntime() = Unit
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
 index 97f47f5b63e7b9d9cc802bccf9289a804bacc750..335e5e39661a7193bbf5ac32292cb21f3539741b 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
@@ -1060,4 +1017,27 @@ index 0000000000000000000000000000000000000000..32660d9a5c057278d2daa46bd0f88f0d
 +            }
 +        }
 +    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/WindowsArm64Dispatcher.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/WindowsArm64Dispatcher.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..818b8364c313e003979e2f66b445b5d00adb84a9
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/WindowsArm64Dispatcher.kt
+@@ -0,0 +1,17 @@
++package com.nuvio.app.features.plugins.runtime
++
++import java.util.concurrent.Executors
++import kotlinx.coroutines.CoroutineDispatcher
++import kotlinx.coroutines.asCoroutineDispatcher
++
++internal fun windowsArm64Dispatcher(default: CoroutineDispatcher): CoroutineDispatcher {
++    val windows = System.getProperty("os.name", "").startsWith("Windows", ignoreCase = true)
++    val arm64 = System.getProperty("os.arch", "").lowercase() in setOf("aarch64", "arm64")
++    if (!windows || !arm64) return default
++
++    // QuickJS JNI shares native caches. Sequential calls can still switch threads
++    // on a limited dispatcher, so keep this runtime on one dedicated thread.
++    return Executors.newSingleThreadExecutor { task ->
++        Thread(task, "Nuvio-QuickJS").apply { isDaemon = true }
++    }.asCoroutineDispatcher()
 +}

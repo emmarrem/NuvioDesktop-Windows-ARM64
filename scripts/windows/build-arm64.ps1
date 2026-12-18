@@ -132,7 +132,7 @@ if ($LocalProperties) {
 Push-Location $repo
 try {
     $testTasks = if ($RunTests) {
-        @(':composeApp:desktopTest', '--tests', '*WindowsScrollSettingsTest', '--tests', '*WindowActivityTest', '--tests', '*Arm64UpdateAssetTest', '--tests', '*WindowsArm64UpdatesTest', '--tests', '*PluginRuntimeDesktopTest', '--tests', '*WindowsPluginRuntimeTest', '--tests', '*DesktopEngineTest.bundledLibraryLoadsAndCreatesEngine*')
+        @(':composeApp:desktopTest', '--tests', '*WindowsScrollSettingsTest', '--tests', '*WindowActivityTest', '--tests', '*Arm64UpdateAssetTest', '--tests', '*WindowsArm64UpdatesTest', '--tests', '*PluginRuntimeDesktopTest', '--tests', '*WindowsPluginRuntimeTest', '--tests', '*DesktopEngineTest')
     } else { @() }
     $gradleArguments = @(
         ':composeApp:stageWindowsArm64Portable',

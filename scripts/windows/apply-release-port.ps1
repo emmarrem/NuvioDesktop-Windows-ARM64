@@ -15,4 +15,7 @@ $patch = [IO.File]::ReadAllText("$supportRoot/ports/windows-arm64/app.patch").Re
 [IO.File]::WriteAllText($patchPath, $patch, [Text.UTF8Encoding]::new($false))
 & git -C $source apply --3way --index $patchPath
 if ($LASTEXITCODE) { throw 'The selected release conflicts with this ARM64 port. Update ports/windows-arm64/app.patch for the new upstream source; no binary was built.' }
+& "$PSScriptRoot/apply-desktop-hooks.ps1" -SourceDirectory $source
+& git -C $source add -- composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/PluginRuntime.desktop.kt
+if ($LASTEXITCODE) { throw 'Failed to stage desktop integration changes.' }
 Write-Output 'ARM64 port applied to the selected official source.'

@@ -18,4 +18,9 @@ if ($LASTEXITCODE) { throw 'The selected release conflicts with this ARM64 port.
 & "$PSScriptRoot/apply-desktop-hooks.ps1" -SourceDirectory $source
 & git -C $source add -- composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt composeApp/src/desktopMain/kotlin/com/nuvio/app/features/plugins/runtime/PluginRuntime.desktop.kt
 if ($LASTEXITCODE) { throw 'Failed to stage desktop integration changes.' }
+$reader = 'composeApp/src/desktopMain/kotlin/com/nuvio/app/features/audiosync/LibmpvSpotReader.kt'
+if (Test-Path -LiteralPath (Join-Path $source $reader) -PathType Leaf) {
+    & git -C $source add -- $reader
+    if ($LASTEXITCODE) { throw 'Failed to stage audio sync changes.' }
+}
 Write-Output 'ARM64 port applied to the selected official source.'

@@ -66,8 +66,8 @@ jobs:
               core.info('Upstream installer/checksums are not ready; next hourly check will retry.');
               return;
             }
-            // 0.1.36 already shipped as a ZIP only. Publish the installer/updater as a new revision.
-            const revision = release.tag_name === '0.1.36-alpha' ? '2' : '1';
+            // Second revisions add the installer on 0.1.36 and fix ARM64 playback on 0.1.44.
+            const revision = ['0.1.36-alpha', '0.1.44-beta'].includes(release.tag_name) ? '2' : '1';
             const tag = release.tag_name + '-arm64.' + revision;
             try {
               const {data:existing} = await github.rest.repos.getReleaseByTag({...context.repo,tag});

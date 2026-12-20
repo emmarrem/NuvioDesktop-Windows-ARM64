@@ -37,3 +37,30 @@ if ($binding.Matches($runtime).Count -ne 1) {
 $runtime = $binding.Replace($runtime, '${prefix}windowsArm64Dispatcher(${default})')
 [IO.File]::WriteAllText($mainPath, $main)
 [IO.File]::WriteAllText($runtimePath, $runtime)
+
+# Recent releases create a separate mpv instance for audio sync. Use the same
+# script policy there before initialization, including all built-in clients.
+$readerPath = Join-Path $desktop 'features/audiosync/LibmpvSpotReader.kt'
+if (Test-Path -LiteralPath $readerPath -PathType Leaf) {
+    $reader = [IO.File]::ReadAllText($readerPath)
+    $header = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'composeApp/src/desktopMain/native/windows/arm64_mpv_options.h'))
+    $options = [regex]::Matches($header, '"[a-z-]+"').Value -join ', '
+    $init = [regex]'(?m)^(?<indent>[ \t]*)(?=if\s*\(library\.mpv_initialize\(handle\))'
+    if (-not $options -or $init.Matches($reader).Count -ne 1) {
+        throw 'Check the ARM64 player options and LibmpvSpotReader initialization before releasing.'
+    }
+    $eol = if ($reader.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $reader = $init.Replace($reader, {
+        param($match)
+        $indent = $match.Groups['indent'].Value
+        @(
+            'if (DesktopHostOs.current == DesktopHostOs.WINDOWS && System.getProperty("os.arch").lowercase() in setOf("aarch64", "arm64")) {'
+            "    for (option in listOf($options)) {"
+            '        if (library.mpv_set_option_string(handle, option, "no") < 0) return Spot(0, "audio decoder unavailable")'
+            '    }'
+            '}'
+            ''
+        ) | ForEach-Object { "$indent$_" } | Join-String -Separator $eol
+    })
+    [IO.File]::WriteAllText($readerPath, $reader)
+}

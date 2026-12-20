@@ -206,6 +206,21 @@ Invoke-Checked $clangxx @(
 )
 Invoke-Checked "$work/native-arm64/com-callback-test.exe" @()
 
+$mpvDir = "$work/native-arm64/mpv"
+Invoke-Checked $clangxx @(
+    '-std=c++17', '-static', "-I$mpvDir/include", "-I$repo/composeApp/src/desktopMain/native/windows",
+    "$PSScriptRoot/tests/mpv-playback-test.cpp", "$mpvDir/libmpv.dll.a", '-o', "$work/native-arm64/mpv-playback-test.exe"
+)
+$originalPath = $env:PATH
+Push-Location "$work/native-arm64"
+try {
+    $env:PATH = "$mpvDir;$originalPath"
+    Invoke-Checked "$work/native-arm64/mpv-playback-test.exe" @()
+} finally {
+    $env:PATH = $originalPath
+    Pop-Location
+}
+
 Push-Location $repo
 try {
     Invoke-Logged "$repo/gradlew.bat" $gradleArguments "$work/gradle-build.log"

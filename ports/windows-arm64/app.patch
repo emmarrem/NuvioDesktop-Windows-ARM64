@@ -1,5 +1,5 @@
 diff --git a/composeApp/build.gradle.kts b/composeApp/build.gradle.kts
-index eb6d13c487bbb72730aa4942b729e83fdab36ae3..75d7f5a1ddd9c619b01370e8ee47a04871ebb06b 100644
+index eb6d13c487bbb72730aa4942b729e83fdab36ae3..bdb051b732398f0e364c3844c40a191081df73db 100644
 --- a/composeApp/build.gradle.kts
 +++ b/composeApp/build.gradle.kts
 @@ -25,6 +25,9 @@ import java.io.File
@@ -100,17 +100,18 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..75d7f5a1ddd9c619b01370e8ee47a048
      listOf(
          "cmd",
          "/c",
-@@ -880,6 +906,9 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge")
+@@ -880,6 +906,10 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge")
      notCompatibleWithConfigurationCache("Builds a host-local player bridge against WebView2 and libmpv for Windows.")
      enabled = isWindowsHost
      inputs.file(windowsPlayerBridgeSource)
 +    inputs.file(layout.projectDirectory.file("src/desktopMain/native/windows/com_callback.h"))
++    inputs.file(layout.projectDirectory.file("src/desktopMain/native/windows/arm64_mpv_options.h"))
 +    inputs.property("architecture", windowsPlayerBridgeArch)
 +    inputs.property("compiler", windowsClang ?: "msvc")
      if (windowsWebView2IncludeDir.exists()) {
          inputs.dir(windowsWebView2IncludeDir)
      }
-@@ -887,12 +916,50 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge")
+@@ -887,12 +917,50 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge")
          inputs.file(windowsWebView2LoaderLib)
      }
      outputs.file(windowsPlayerBridgeOutput)
@@ -164,7 +165,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..75d7f5a1ddd9c619b01370e8ee47a048
  val prepareWindowsPlayerRuntime = tasks.register<Sync>("prepareWindowsPlayerRuntime") {
      enabled = isWindowsHost
      into(windowsPlayerRuntimeOutput)
-@@ -961,16 +1028,22 @@ val prepareMacosPlayerAppResources = tasks.register<Sync>("prepareMacosPlayerApp
+@@ -961,16 +1029,22 @@ val prepareMacosPlayerAppResources = tasks.register<Sync>("prepareMacosPlayerApp
  
  tasks.withType<Jar>().configureEach {
      if (isWindowsHost && name == "desktopJar") {
@@ -189,7 +190,7 @@ index eb6d13c487bbb72730aa4942b729e83fdab36ae3..75d7f5a1ddd9c619b01370e8ee47a048
      }
      if (isLinuxHost && name == "desktopJar") {
          dependsOn(buildLinuxPlayerBridge)
-@@ -990,6 +1063,16 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach {
+@@ -990,6 +1064,16 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach {
  }
  
  if (isWindowsHost) {
@@ -843,19 +844,36 @@ index 0000000000000000000000000000000000000000..2655ec31f70f788c72d6a76c62706299
 +#else
 +using Microsoft::WRL::Callback;
 +#endif
+diff --git a/composeApp/src/desktopMain/native/windows/arm64_mpv_options.h b/composeApp/src/desktopMain/native/windows/arm64_mpv_options.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ce1e2b57248515408ca78dc2a07dd01572fbc5d
+--- /dev/null
++++ b/composeApp/src/desktopMain/native/windows/arm64_mpv_options.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++// Nuvio supplies its own controls and resolved media URLs. The bundled LuaJIT
++// can raise an unhandled Windows exception (0xe24c4a02) on ARM64. load-scripts
++// only controls external scripts, so disable each built-in client as well.
++inline constexpr const char* arm64MpvScriptOptions[] = {
++    "load-scripts", "osc", "ytdl", "load-stats-overlay", "load-console",
++    "load-auto-profiles", "load-select", "load-positioning", "load-commands",
++    "load-context-menu",
++};
 diff --git a/composeApp/src/desktopMain/native/windows/player_bridge.cpp b/composeApp/src/desktopMain/native/windows/player_bridge.cpp
-index 8d9ea4050050c90ab027e40619fae926ecf829e5..1e2d4e445911d4252157ce6bf84be4e4a1dc13e6 100644
+index 8d9ea4050050c90ab027e40619fae926ecf829e5..6029bea570b0ce5d4818ce252c22418d95b21bc3 100644
 --- a/composeApp/src/desktopMain/native/windows/player_bridge.cpp
 +++ b/composeApp/src/desktopMain/native/windows/player_bridge.cpp
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,8 @@
  #include <shlobj.h>
  #include <wrl.h>
  #include <WebView2.h>
 +#include "com_callback.h"
++#include "arm64_mpv_options.h"
  #include <jni.h>
  
  #include <algorithm>
-@@ -31,7 +32,6 @@
+@@ -31,7 +33,6 @@
  #include <unordered_map>
  #include <vector>
  
@@ -863,6 +881,23 @@ index 8d9ea4050050c90ab027e40619fae926ecf829e5..1e2d4e445911d4252157ce6bf84be4e4
  using Microsoft::WRL::ComPtr;
  
  extern "C" {
+@@ -1744,7 +1745,16 @@ private:
+             initialStartSeconds = initialPositionMs > 0 ? (double)initialPositionMs / 1000.0 : 0.0;
+ 
+             setMpvOptionStringLocked("config", "no");
++#if defined(_M_ARM64) || defined(__aarch64__)
++            for (const char* option : arm64MpvScriptOptions) {
++                const int status = api.setOptionString(mpv, option, "no");
++                if (status < 0) {
++                    throw std::runtime_error(std::string("Cannot disable mpv option ") + option + ": " + api.errorText(status));
++                }
++            }
++#else
+             setMpvOptionStringLocked("osc", "no");
++#endif
+             setMpvOptionStringLocked("input-default-bindings", "yes");
+             setMpvOptionStringLocked("input-vo-keyboard", "no");
+             setMpvOptionStringLocked("keep-open", "yes");
 diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/WindowsScrollSettingsTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/WindowsScrollSettingsTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..05bb03a360af8e00a429e8f7321dd9610bebd591
